@@ -1,0 +1,33 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+venv/
+env/
+
+# Secrets
+.env
+
+# ML artifacts
+*.pkl
+*.joblib
+
+# MLflow
+*.db
+mlruns/
+
+# Screenshots brutes (noms avec espaces/accents)
+screeshot/
+
+# Dev tools caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+coverage.xml
