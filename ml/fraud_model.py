@@ -11,6 +11,8 @@ from sklearn.preprocessing import LabelEncoder
 from xgboost import XGBClassifier
 from dotenv import load_dotenv
 
+from domain.features import calculer_gros_montant, calculer_international, calculer_nuit
+
 load_dotenv()
 
 DB_URL = f"postgresql://{os.getenv('DB_USER')}:{os.getenv('DB_PASSWORD')}@{os.getenv('DB_HOST')}:{os.getenv('DB_PORT')}/{os.getenv('DB_NAME')}"
@@ -37,9 +39,11 @@ def preparer_features(df):
     df["type_tx_enc"]   = le_type.fit_transform(df["type_tx"])
     df["origine_enc"]   = le_origine.fit_transform(df["pays_origine"])
     df["dest_enc"]      = le_dest.fit_transform(df["pays_destination"])
-    df["nuit"]          = ((df["heure"] >= 0) & (df["heure"] <= 5)).astype(int)
-    df["gros_montant"]  = (df["montant"] > 200000).astype(int)
-    df["international"] = (df["pays_origine"] != df["pays_destination"]).astype(int)
+    df["nuit"]          = df["heure"].apply(calculer_nuit).astype(int)
+    df["gros_montant"]  = df["montant"].apply(calculer_gros_montant).astype(int)
+    df["international"] = df.apply(
+        lambda ligne: calculer_international(ligne["pays_origine"], ligne["pays_destination"]), axis=1
+    ).astype(int)
 
     features = ["montant", "heure", "type_tx_enc", "origine_enc",
                 "dest_enc", "nuit", "gros_montant", "international"]
