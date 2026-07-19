@@ -90,29 +90,52 @@ ml/fraud_model.py  ──►  ml/fraud_model.pkl  (XGBoost + LabelEncoders)
         │               MLflow (mlflow.db / mlruns/)
         │
         ▼
-api/main.py  (FastAPI :8001)
-  ├── POST /predict  →  encode → XGBoost → Claude Haiku (rapport LLM) → INSERT transactions
-  ├── GET  /transactions  →  20 dernières (JOIN users/comptes)
-  └── GET  /stats         →  KPIs agrégés
+domain/            — cœur métier, zéro dépendance externe
+  entities.py         TransactionInput, FraudAssessment, RiskLevel, TransactionRecord, StatsSnapshot
+  features.py          calculer_nuit / calculer_gros_montant / calculer_international
+  ports.py              Protocols : FraudScorer, GenerateurRapport, TransactionRepository
+  exceptions.py         ErreurScoring, ErreurPersistance
+
+application/
+  predict_fraud.py     PredictFraudUseCase — orchestre scorer + rapport LLM + persistence
+
+infrastructure/     — adapters concrets des ports du domaine
+  ml/xgboost_scorer.py                 XGBoostFraudScorer (charge ml/fraud_model.pkl)
+  llm/openrouter_report_generator.py   OpenRouterReportGenerator (Claude Haiku via OpenRouter)
+  persistence/postgres_repository.py   PostgresTransactionRepository (SQLAlchemy)
+
+api/main.py  (FastAPI :8001) — composition root : construit les adapters, wire le use case
+  ├── POST /predict  →  PredictFraudUseCase.executer() → réponse JSON
+  ├── GET  /transactions  →  TransactionRepository.lister_recentes()
+  └── GET  /stats         →  TransactionRepository.obtenir_statistiques()
         │
         ▼
-dashboard/app.py  (Streamlit :8501)
+dashboard/app.py  (Streamlit :8501)  — client HTTP externe, inchangé
   ├── KPIs via GET /stats
   ├── Table via GET /transactions
   └── Formulaire → POST /predict → affiche rapport LLM
 ```
 
+### Architecture hexagonale (ports & adapters)
+
+Packages à plat au niveau racine (pas de layout `src/`, cohérent avec la convention existante `api/`, `ml/`, `dashboard/`) :
+
+- **`domain/`** : cœur métier pur (dataclasses, règles de calcul des features, niveaux de risque, ports définis comme `typing.Protocol`). Zéro dépendance vers FastAPI, SQLAlchemy, XGBoost ou OpenAI.
+- **`application/`** : cas d'usage orchestrant les ports. Seul `PredictFraudUseCase` existe actuellement — les lectures simples (`/transactions`, `/stats`) passent directement par le port `TransactionRepository` sans use case intermédiaire (pas d'abstraction inutile).
+- **`infrastructure/`** : adapters concrets — `XGBoostFraudScorer`, `OpenRouterReportGenerator`, `PostgresTransactionRepository`. Chacun implémente structurellement (via `Protocol`) le port correspondant du domaine.
+- **`api/main.py`** : composition root — construit les adapters au démarrage, instancie le use case, expose les routes FastAPI, traduit les exceptions domaine (`ErreurScoring`, `ErreurPersistance`) en `HTTPException`.
+
 ### Points d'architecture importants
 
-- **Modèle pickle** : `ml/fraud_model.pkl` contient un dict `{model, encoders, features}`. Les encoders (3 `LabelEncoder`) sont partagés entre l'entraînement et l'inférence. La fonction `safe_encode` dans `api/main.py` gère les valeurs inconnues au moment de l'inférence en les ajoutant dynamiquement aux classes.
+- **Modèle pickle** : `ml/fraud_model.pkl` contient un dict `{model, encoders, features}`, chargé par `infrastructure/ml/xgboost_scorer.py`. Les encoders (3 `LabelEncoder`) sont partagés entre l'entraînement et l'inférence ; `XGBoostFraudScorer.evaluer` gère les valeurs inconnues au moment de l'inférence en les ajoutant dynamiquement aux classes (`safe_encode`).
 
-- **Features engineered** : `nuit` (heure ≤ 5), `gros_montant` (> 200 000 FCFA), `international` (origine ≠ destination) — calculées à la fois dans `fraud_model.py` et `api/main.py`; toute modification doit être synchronisée dans les deux fichiers.
+- **Features engineered** : `nuit` (heure ≤ 5), `gros_montant` (> 200 000 FCFA), `international` (origine ≠ destination) — calculées une seule fois dans `domain/features.py` et réutilisées à la fois par `ml/fraud_model.py` (entraînement) et `infrastructure/ml/xgboost_scorer.py` (inférence). Plus de duplication à synchroniser manuellement.
 
-- **LLM via OpenRouter** : le client `openai.OpenAI` pointe sur `OPENROUTER_BASE_URL`. Le modèle utilisé est `anthropic/claude-haiku-4-5`. Les prompts sont en français.
+- **LLM via OpenRouter** : `infrastructure/llm/openrouter_report_generator.py` pointe sur `OPENROUTER_BASE_URL`. Le modèle utilisé est `anthropic/claude-haiku-4-5`. Les prompts sont en français. Un échec du LLM ne bloque jamais la prédiction (`PredictFraudUseCase` retombe sur un message de fallback).
 
-- **Schéma DB** : `users → comptes → transactions → alertes_fraude`. L'API insère toujours avec `compte_id=1` (valeur fixe — à paramétrer si multi-utilisateur).
+- **Schéma DB** : `users → comptes → transactions → alertes_fraude`. `infrastructure/persistence/postgres_repository.py` insère toujours avec `compte_id=1` (valeur fixe — à paramétrer si multi-utilisateur).
 
-- **Pas de tests automatisés** actuellement dans le projet.
+- **Tests** : suite pytest couvrant `domain/`, `application/`, `infrastructure/` (adapters mockés — aucune dépendance externe requise) et `api/` (adapters mockés à la frontière). Lancer avec `uv run pytest tests/ -v`.
 
 ---
 

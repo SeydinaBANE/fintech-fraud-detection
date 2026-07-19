@@ -33,19 +33,26 @@ PostgreSQL (transactions)
         │
         ▼
 ml/fraud_model.py ──► XGBoost + LabelEncoders ──► MLflow (tracking)
+        │                     │
+        │              ml/fraud_model.pkl
+        │                     │
+        ▼                     ▼
+   domain/  (règles métier partagées : nuit, gros_montant, international)
                               │
-                       ml/fraud_model.pkl
+                    infrastructure/  (adapters : XGBoost, OpenRouter, Postgres)
                               │
-                       FastAPI :8001
+                       FastAPI :8001  (composition root)
                     ┌─────────┴──────────┐
               POST /predict          GET /stats
                     │                GET /transactions
-           XGBoost inference
+           PredictFraudUseCase
                     │
            Claude Haiku (rapport LLM)
                     │
            Streamlit :8501 (dashboard)
 ```
+
+Architecture hexagonale (ports & adapters) : `domain/` porte la logique métier pure, `application/` orchestre les cas d'usage, `infrastructure/` fournit les adapters concrets (ML, LLM, DB), `api/main.py` assemble le tout au démarrage. Détails dans `CLAUDE.md`.
 
 ---
 
@@ -192,12 +199,15 @@ uv run pytest tests/ -v
 ## Structure du projet
 
 ```
-├── api/main.py           # API FastAPI (predict, stats, transactions)
-├── dashboard/app.py      # Dashboard Streamlit
-├── ml/fraud_model.py     # Pipeline ML : entraînement XGBoost + MLflow
-├── tests/test_api.py     # Tests unitaires FastAPI
-├── schema.sql            # Schéma PostgreSQL
-├── donnees.sql           # Données de seed (1 012 transactions)
-├── screenshots/          # Captures d'écran
-└── .env.example          # Template variables d'environnement
+├── domain/                # Cœur métier (entities, features, ports) — zéro dépendance externe
+├── application/           # Cas d'usage (PredictFraudUseCase)
+├── infrastructure/        # Adapters concrets (XGBoost, OpenRouter, Postgres)
+├── api/main.py            # API FastAPI — composition root (predict, stats, transactions)
+├── dashboard/app.py       # Dashboard Streamlit
+├── ml/fraud_model.py      # Pipeline ML : entraînement XGBoost + MLflow
+├── tests/                 # Tests unitaires (domain, application, infrastructure, api, ml)
+├── schema.sql             # Schéma PostgreSQL
+├── donnees.sql            # Données de seed (1 012 transactions)
+├── screenshots/           # Captures d'écran
+└── .env.example           # Template variables d'environnement
 ```
